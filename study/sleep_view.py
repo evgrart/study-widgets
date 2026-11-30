@@ -22,7 +22,6 @@ class SleepPane(tk.Frame):
         super().__init__(parent,bg=BG)
         self.app, self.p = app, app.p
         self.data = SleepStore(app.store.db)
-        self.anchor = app.day
         self.mode = 'day'
         self.signature = None
         self.last_second = None
@@ -129,15 +128,20 @@ class SleepPane(tk.Frame):
     def scroll_delta(self,value):
         self.scroll_pixels(-value*self.p(40)/120)
 
-    def navigate(self,direction):
-        self.anchor+=timedelta(days=direction)
-        self.focus_id=None
+    @property
+    def anchor(self):
+        return self.app.day
+
+    def select_day(self, day, record_id=None):
+        self.app.set_view_day(day)
+        self.focus_id = record_id
         self.refresh(force=True)
 
+    def navigate(self,direction):
+        self.select_day(self.anchor + timedelta(days=direction))
+
     def today(self):
-        self.anchor=now_moscow().date()
-        self.focus_id=None
-        self.refresh(force=True)
+        self.select_day(now_moscow().date())
 
     def toggle_day_off(self):
         self.app.store.set_day_off(self.anchor,self.day_off.get())
@@ -248,8 +252,10 @@ class SleepPane(tk.Frame):
         except Exception:self.error.configure(text='Не удалось сохранить отметку. Попробуй ещё раз.');return
         self.error.configure(text='')
         row=next((r for r in self.data.logical_records() if r['id']==record_id),None)
-        if row:self.anchor=night_day(row)
-        self.refresh(force=True)
+        if row and night_day(row) != self.anchor:
+            self.select_day(night_day(row))
+        else:
+            self.refresh(force=True)
 
     def refresh(self,force=False):
         now=now_moscow()

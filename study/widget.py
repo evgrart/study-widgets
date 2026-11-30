@@ -205,9 +205,8 @@ class App:
         if page=='sleep' and self.sleep_page is None:
             from sleep_view import SleepPane
             self.sleep_page = SleepPane(self.pages,self)
-        elif page=='sleep' and self.page!='sleep':
-            self.sleep_page.anchor = self.day
-        if page=='sleep':self.sleep_page.refresh(force=True)
+        elif page=='sleep':
+            self.sleep_page.refresh(force=True)
         self.page_stack.show(self.timer_page if page=='timer' else self.sleep_page,direction=1 if page=='sleep' else -1)
         self.page = page
         for name,button in self.tab_buttons.items():
@@ -377,17 +376,17 @@ class App:
             self.show_error("Не удалось сохранить время. Попробуй ещё раз.")
 
     def today(self):
-        self.close_category_actions()
-        self.day = now_moscow().date()
-        self.follow_today = True
-        self.store.set_setting('view_day',self.day.isoformat())
-        self.refresh()
+        self.set_view_day(now_moscow().date())
 
     def change_day(self, delta):
+        boundary = self.store.groups.end(self.day) if delta > 0 else self.store.groups.start(self.day)
+        self.set_view_day(boundary + timedelta(days=delta))
+
+    def set_view_day(self, day):
         self.close_category_actions()
-        self.day = (self.store.groups.end(self.day) if delta>0 else self.store.groups.start(self.day)) + timedelta(days=delta)
-        self.follow_today = self.day == now_moscow().date()
-        self.store.set_setting('view_day',self.day.isoformat())
+        self.store.set_setting('view_day', day.isoformat())
+        self.day = day
+        self.follow_today = day == now_moscow().date()
         self.refresh()
 
     def toggle_day_off(self):

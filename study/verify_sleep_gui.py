@@ -28,11 +28,23 @@ def main():
         app=App(root,folder,timer,native=False)
         root.geometry('860x1300+20000+20000');root.deiconify();root.update()
         app.toggle(cid)
+        app.change_day(-1)
         app.tab_buttons['sleep'].invoke();root.update()
         pane=app.sleep_page
         assert app.page=='sleep' and pane.winfo_ismapped()
         assert not app.timer_page.winfo_ismapped()
-        assert timer.active==cid
+        assert pane.period.cget('text')=='03.11.2026'
+        nav_buttons={child.cget('text'):child for child in pane.period.master.winfo_children()
+                     if isinstance(child,tk.Button)}
+        nav_buttons['‹'].invoke()
+        app.tab_buttons['timer'].invoke();root.update()
+        assert '02.11.2026' in app.date_text.cget('text')
+        assert store.setting('view_day')=='2026-11-02'
+        assert timer.active==cid and timer.active_day.isoformat()=='2026-11-04'
+        app.tab_buttons['sleep'].invoke();root.update()
+        assert pane.period.cget('text')=='02.11.2026'
+        nav_buttons['Сегодня'].invoke();root.update()
+        assert pane.period.cget('text')=='04.11.2026'
         assert [child.cget('text') for child in pane.status_actions.winfo_children()]==['Удалить запись']
         pane.times['wake_at'].master.event_generate('<Button-1>');root.update()
         assert pane.dialog.winfo_exists()
@@ -84,7 +96,7 @@ def main():
         for index in range(1,25):
             wake=datetime(2026,10,index,8,tzinfo=MOSCOW)
             pane.data.save(wake+timedelta(hours=15),wake)
-        pane.anchor=datetime(2026,11,4).date();pane.refresh(force=True)
+        pane.select_day(datetime(2026,11,4).date())
         before=len(pane.data.records())
         pane.bed_button.invoke();root.update()
         assert pane.anchor==datetime(2026,11,4).date()
@@ -97,14 +109,16 @@ def main():
         assert pane.times['bed_at'].cget('text')==selected['bed_at'][11:16]
         app.tab_buttons['timer'].invoke();root.update()
         assert app.page=='timer' and app.timer_page.winfo_ismapped()
+        assert '04.11.2026' in app.date_text.cget('text')
         assert timer.active==cid and timer.active_day==datetime(2026,11,4).date()
         app.close()
         store=Store(folder/'test.sqlite3')
         from sleep_days import SleepStore
+        assert store.setting('view_day')=='2026-11-04'
         assert len(SleepStore(store.db).records())==25
         store.close()
         assert not errors,errors
-    print(json.dumps(dict(sleep_tab=True,study_keeps_running=True,partial_wake=True,
+    print(json.dumps(dict(sleep_tab=True,shared_view_day=True,study_keeps_running=True,partial_wake=True,
                          edit_validated=True,mark_buttons=True,selected_day_preserved=True,persisted=True)))
 
 

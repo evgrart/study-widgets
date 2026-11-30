@@ -22,8 +22,8 @@ with tempfile.TemporaryDirectory() as folder, \
     root.geometry('860x1300+20000+20000');root.deiconify();root.update()
     app.show_page('sleep');root.update();pane=app.sleep_page
     pane.data.save(None,datetime(2026,11,7,8,tzinfo=MOSCOW))
-    pane.anchor=date(2026,11,7);pane.refresh(force=True)
-    app.toggle(cid);pane.sleepless_check.invoke();root.update()
+    app.toggle(cid)
+    pane.navigate(-1);pane.sleepless_check.invoke();root.update()
     assert pane.sleepless.get() and not pane.error.cget('text')
     assert pane.period.cget('text')=='07.11 — 08.11.2026'
     assert timer.active==cid and timer.day_time(date(2026,11,7))==10800

@@ -185,8 +185,9 @@ class SleepStatsPane(tk.Frame):
 
     def open_log(self,day,record_id=None):
         self.owner.hidden_by_owner=False;self.owner.window.withdraw()
-        self.app.show_page('sleep');self.app.sleep_page.anchor=day;self.app.sleep_page.focus_id=record_id
-        self.app.sleep_page.refresh(force=True);self.app.show()
+        self.app.show_page('sleep')
+        self.app.sleep_page.select_day(day, record_id)
+        self.app.show()
 
     def edit_primary(self):
         if self.report['episodes']:self.edit_episode(max(self.report['episodes'],key=lambda e:e['seconds']))
