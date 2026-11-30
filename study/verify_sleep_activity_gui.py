@@ -31,7 +31,7 @@ def main():
         wake=clock.wall().replace(hour=8)
         pane.data.save(None,wake,day='2026-11-05');pane.refresh(force=True)
         assert pane.activity_percent.cget('text')=='50.0 %'
-        assert pane.activity_detail.cget('text')=='2 ч 00 мин учёбы / 4 ч 00 мин бодрствования'
+        assert pane.activity_detail.cget('text')=='4 ч 00 мин бодрствования'
         app.tab_buttons['timer'].invoke();root.update()
         percent=app.activity_percent
         checkbox=next(child for child in percent.master.winfo_children() if isinstance(child,tk.Checkbutton))

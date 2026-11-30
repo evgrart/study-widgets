@@ -267,7 +267,7 @@ class SleepPane(tk.Frame):
         ratio=activity['ratio']
         percent=f'{ratio*100:.1f} %' if ratio is not None else '—'
         detail=('Выходной' if off else
-                f'{short_duration(activity["study_seconds"])} учёбы / {short_duration(activity["awake_seconds"])} бодрствования'
+                f'{short_duration(activity["awake_seconds"])} бодрствования'
                 if ratio is not None else '')
         for label,text in ((self.activity_percent,percent),(self.activity_detail,detail)):
             if label.cget('text')!=text:label.configure(text=text)
