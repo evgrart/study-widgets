@@ -1,5 +1,6 @@
 """Real-page date-picker fixture and sync ordering/confirmation regressions."""
 from pathlib import Path
+from dataclasses import replace
 from datetime import date
 import tempfile
 import unittest
@@ -30,17 +31,19 @@ class SyncTests(unittest.TestCase):
         reader.snapshot.assert_called_once_with(read_dates=True)
 
     def test_two_edits_are_sent_before_reading_completed_dates(self):
-        for item in self.store.items():self.store.toggle(item.id)
+        items=self.store.items()
+        for item in items:self.store.toggle(item.id)
         final=[dict(r,completed=True) for r in self.rows]
         events=[];reader=Mock()
         def snapshot(read_dates=True):
             events.append(('snapshot',read_dates))
-            return (final if read_dates else self.rows),['list']
+            return (self.rows if len(events)==1 else final),['list']
         reader.snapshot.side_effect=snapshot
         reader.set_completed.side_effect=lambda task:events.append(('send',task.remote_id))
         self.run_sync(reader)
         self.assertEqual(events[0],('snapshot',False))
-        self.assertEqual([kind for kind,_ in events],['snapshot','send','send','snapshot'])
+        self.assertEqual(events,[('snapshot',False),*(('send',t.remote_id) for t in items),
+                                 ('snapshot',False),('snapshot',True)])
         self.assertTrue(all(t.completed and not t.pending for t in self.store.items()))
         self.assertTrue(all(t.due=='2026-11-02' for t in self.store.items()))
 
@@ -55,10 +58,10 @@ class SyncTests(unittest.TestCase):
     def test_light_snapshot_cannot_create_falsely_undated_completed_task(self):
         task=self.store.items()[0];self.store.toggle(task.id)
         light=[dict(r,completed=True,due=None,date_label='') for r in self.rows]
-        reader=Mock();reader.snapshot.side_effect=[(light,['list']),UnsupportedTasksPage('network')]
+        reader=Mock();reader.snapshot.side_effect=[(light,['list']),(light,['list']),UnsupportedTasksPage('network')]
         before=self.store.items()
         with self.assertRaises(UnsupportedTasksPage):self.run_sync(reader)
-        self.assertEqual(self.store.items(),before)
+        self.assertEqual(self.store.items(),[replace(t,pending='') if t.id==task.id else t for t in before])
 
     def test_exact_picker_date_is_not_guessed_from_rounded_label(self):
         self.assertEqual(parse_calendar_date('30 October 2026 Selected'),date(2026,10,30))
@@ -112,8 +115,41 @@ def check_duplicate_date_controls():
         finally:browser.close()
 
 
+def check_picker_across_months():
+    with sync_playwright() as driver:
+        browser=driver.chromium.launch(channel='msedge',headless=True)
+        try:
+            page=browser.new_page();reader=TasksBrowser(page)
+            for label, direction, month, day in [('1 week ago','Previous','November',26),
+                                                 ('In 1 week','Next','January',4)]:
+                year = 2026 if direction == 'Previous' else 2027
+                page.set_content(f'''<button aria-label="Scheduled for {label}" onclick="calendar.showModal()">Date</button>
+                   <dialog id="calendar" aria-label="Date picker">
+                    <span id="first">1 December 2026</span>
+                    <button data-date-num="1" aria-pressed="false" aria-labelledby="first">1</button>
+                    <button aria-label="{direction} month" onclick="turnMonth()">{direction}</button>
+                    <button onclick="window.cancelled=true;calendar.close()">Cancel</button>
+                    <button onclick="window.saved=true">Done</button>
+                   </dialog>''')
+                page.evaluate('''([month,day,year])=>{
+                    window.turnMonth=()=>setTimeout(()=>{
+                        const first=document.querySelector('#first');
+                        first.textContent=[1,month,year].join(' ');
+                        const text=document.createElement('span');text.id='selected';
+                        text.textContent=[day,month,year,'Selected'].join(' ');
+                        const button=document.createElement('button');button.dataset.dateNum=day;
+                        button.setAttribute('aria-pressed','true');button.setAttribute('aria-labelledby',text.id);
+                        first.after(text,button);
+                    },100)
+                }''',[month,day,year])
+                assert reader.picker_date_label(page.get_by_role('button',name='Scheduled for '+label)) == f'Scheduled for {month} {day}, {year}'
+                assert page.evaluate('window.cancelled && !window.saved')
+        finally:browser.close()
+
+
 if __name__=='__main__':
     unittest.main(exit=False)
     check_real_picker()
     check_duplicate_date_controls()
+    check_picker_across_months()
     print('Exact date picker read and lightweight snapshot: OK')

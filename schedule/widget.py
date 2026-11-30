@@ -456,11 +456,12 @@ class WeekWidget:
         self.start_tasks_process()
 
     def poll_tasks(self):
-        if self.tasks_process is not None and self.tasks_process.poll() is not None:
+        finished = self.tasks_process is not None and self.tasks_process.poll() is not None
+        if finished:
             self.tasks_process = None
         paths = [ROOT/'google-tasks-status.json', ROOT/'google-tasks.sqlite3']
         signature = tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
-        if signature == self.tasks_signature:
+        if signature == self.tasks_signature and not finished:
             return
         self.tasks_signature = signature
         previous = self.tasks_items

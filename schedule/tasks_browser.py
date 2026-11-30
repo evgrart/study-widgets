@@ -328,20 +328,50 @@ class TasksBrowser:
 
     def picker_date_label(self, button):
         """Read the selected date instead of guessing Google's rounded 'weeks ago'."""
+        label = button.get_attribute('aria-label') or ''
         button.click()
         dialog=self.page.get_by_role('dialog',name='Date picker',exact=True)
         dialog.wait_for()
         try:
-            selected=dialog.locator('button[data-date-num][aria-pressed="true"]')
-            selected.wait_for(state='visible')
-            label=selected.evaluate(r'''e=>(e.getAttribute('aria-labelledby')||'').split(/\s+/)
-                .map(id=>document.getElementById(id)?.textContent||'').join(' ')''')
-            value=parse_calendar_date(label)
+            selected = dialog.locator('button[data-date-num][aria-pressed="true"]:visible')
+            if not selected.count():
+                self.find_picker_month(dialog, selected, label)
+            value = parse_calendar_date(self.picker_day_label(selected))
             return f'Scheduled for {MONTHS[value.month-1]} {value.day}, {value.year}'
         finally:
             # No dates are selected or saved; this is a read-only inspection.
             dialog.get_by_role('button',name='Cancel',exact=True).click()
             dialog.wait_for(state='hidden')
+
+    @staticmethod
+    def picker_day_label(day):
+        return day.evaluate(r'''e=>(e.getAttribute('aria-labelledby')||'').split(/\s+/)
+            .map(id=>document.getElementById(id)?.textContent||'').join(' ')''')
+
+    def find_picker_month(self, dialog, selected, label):
+        # A rounded date can belong to a month other than the one the picker opens on.
+        relative = re.fullmatch(r'(In )?(\d+) (weeks?|months?|years?)( ago)?',
+                                label.removeprefix('Scheduled for '), re.I)
+        if relative and bool(relative[1]) != bool(relative[4]):
+            count = int(relative[2])
+            unit = relative[3].lower().rstrip('s')
+            limit = {'week': count // 4 + 2, 'month': count + 2, 'year': (count + 1) * 12 + 1}[unit]
+            control = 'Next month' if relative[1] else 'Previous month'
+            move = dialog.get_by_role('button', name=control, exact=True)
+            first_day = dialog.locator('button[data-date-num="1"]').first
+            for _ in range(limit):
+                if not move.count() or not move.is_enabled():
+                    break
+                before = self.picker_day_label(first_day)
+                move.click()
+                self.page.wait_for_function(r'''([root,before])=>{
+                    const first=root.querySelector('button[data-date-num="1"]');
+                    return first && (first.getAttribute('aria-labelledby')||'').split(/\s+/)
+                        .map(id=>document.getElementById(id)?.textContent||'').join(' ') !== before;
+                }''', arg=[dialog.element_handle(), before], timeout=3000)
+                if selected.count():
+                    return
+        raise UnsupportedTasksPage('selected_date_not_visible')
 
     def row(self, remote_id):
         # IDs are observed Google row IDs, not code or selectors supplied by tasks.
@@ -352,8 +382,9 @@ class TasksBrowser:
         row = self.row(task.remote_id)
         button = row.get_by_role('button', name=re.compile('^Mark completed:'))
         pressed = button.get_attribute('aria-pressed') == 'true'
-        if pressed != task.completed:
-            button.click()
+        if pressed == task.completed:
+            return
+        button.click()
         finish=time.monotonic()+12
         while time.monotonic()<finish:
             try:
@@ -457,12 +488,15 @@ def synchronize(page):
     # A read-only refresh already has a full fresh snapshot; do not read it twice.
     if changed or send_first:
         browser.ready()
+        if sent:
+            # The checkbox is authoritative after reload, independently of date retrieval.
+            confirmed_rows, _ = browser.snapshot(read_dates=False)
+            confirmed = {(r['list_id'], r['remote_id']): r['completed'] for r in confirmed_rows}
+            for task in sent:
+                if confirmed.get((task.list_id, task.remote_id)) != task.completed:
+                    raise UnsupportedTasksPage('server_did_not_confirm_change')
+                store.acknowledge(task.id, task.revision)
         remote, lists = browser.snapshot()
-    for task in sent:
-        confirmed=next((r for r in remote if r['remote_id']==task.remote_id and r['list_id']==task.list_id),None)
-        if not confirmed or confirmed['completed']!=task.completed:
-            raise UnsupportedTasksPage('server_did_not_confirm_change')
-        store.acknowledge(task.id,task.revision)
     store.merge(remote, lists)
     pending = sum(bool(t.pending) for t in store.items())
     AUTH.touch()
@@ -474,8 +508,10 @@ def main(attach=False, login=False):
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_bool,ctypes.c_wchar_p]
     kernel.CreateMutexW.restype=ctypes.c_void_p
+    kernel.CloseHandle.argtypes=[ctypes.c_void_p]
     mutex=kernel.CreateMutexW(None,False,'Local\\StudyWidgetsGoogleTasksSync')
     if ctypes.get_last_error()==183:
+        kernel.CloseHandle(mutex)
         return 0
     try:
         if not attach and not login and not AUTH.exists() and not PROFILE.exists():
@@ -513,7 +549,6 @@ def main(attach=False, login=False):
               reason=str(error) if isinstance(error,UnsupportedTasksPage) else None)
         return 1
     finally:
-        kernel.CloseHandle.argtypes=[ctypes.c_void_p]
         kernel.CloseHandle(mutex)
 
 
