@@ -78,7 +78,6 @@ class SleepStatsPane(tk.Frame):
             from native_scroll import NativeStudyScroll
             self.native=NativeStudyScroll(self,self.scroll_delta,self.scroll_pixels)
         self.bind('<MouseWheel>',self.wheel,add='+')
-        self.refresh(force=True)
 
     def label(self,parent,text,size,color=TEXT,bold=False):
         return tk.Label(parent,text=text,bg=parent.cget('bg'),fg=color,bd=0,anchor='w',justify='left',

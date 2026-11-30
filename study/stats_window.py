@@ -1,5 +1,6 @@
 """Interactive local study charts using Tk canvas; no account or web service."""
 import math
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 
@@ -106,6 +107,8 @@ class StatsWindow:
         self.native = None
         self.section='study'
         self.sleep_page=None
+        self.sleep_prepare_job=None
+        self.section_style_job=None
 
         heading = tk.Frame(self.window, bg=BG)
         heading.pack(fill='x', padx=self.p(24), pady=(self.p(18),self.p(12)))
@@ -188,19 +191,58 @@ class StatsWindow:
             self.native = NativeStudyScroll(self.legend_pane,self.legend_pane.scroll_delta,self.legend_pane.scroll_pixels)
         self.refresh(force=True)
         self.show_section('study')
+        self.sleep_prepare_job = self.window.after(150, self.prepare_sleep_page)
+
+    def prepare_sleep_page(self):
+        if self.sleep_prepare_job is not None:
+            self.window.after_cancel(self.sleep_prepare_job)
+            self.sleep_prepare_job = None
+        if self.sleep_page is None:
+            from sleep_stats_view import SleepStatsPane
+            self.sleep_page = SleepStatsPane(self.pages, self)
 
     def show_section(self,section):
         if section not in ('study','sleep'):return
         self.tooltip.hide()
-        if section=='sleep' and self.sleep_page is None:
-            from sleep_stats_view import SleepStatsPane
-            self.sleep_page=SleepStatsPane(self.pages,self)
+        changed = section != self.section
+        if section == 'sleep':
+            self.prepare_sleep_page()
+            if self.sleep_page.report is None:
+                self.sleep_page.anchor = self.app.day
         self.section=section
         page=self.study_page if section=='study' else self.sleep_page
-        self.page_stack.show(page,direction=1 if section=='sleep' else -1)
-        for key,button in self.section_buttons.items():
-            button.configure(bg=YELLOW if key==section else PANEL,fg=BG if key==section else TEXT)
+        self.page_stack.show(page, animate=False)
+        if changed or self.section_style_job is None:
+            self.highlight_section(animate=changed and self.pages.winfo_viewable())
         self.refresh()
+
+    def highlight_section(self, animate):
+        if self.section_style_job is not None:
+            self.window.after_cancel(self.section_style_job)
+            self.section_style_job = None
+        section = self.section
+        if not animate:
+            for key, button in self.section_buttons.items():
+                button.configure(bg=YELLOW if key == section else PANEL, fg=BG if key == section else TEXT)
+            return
+
+        starts = {key: bytes.fromhex(button.cget('bg')[1:]) for key, button in self.section_buttons.items()}
+        targets = {key: bytes.fromhex((YELLOW if key == section else PANEL)[1:]) for key in starts}
+        started = None
+
+        def step():
+            nonlocal started
+            now = time.perf_counter()
+            if started is None:
+                started = now
+            progress = min(1.0, (now - started) / 0.13)
+            eased = progress * progress * (3 - 2 * progress)
+            for key, button in self.section_buttons.items():
+                color = bytes(round(a + (b - a) * eased) for a, b in zip(starts[key], targets[key]))
+                button.configure(bg='#' + color.hex(), fg=BG if color[1] >= 128 else TEXT)
+            self.section_style_job = self.window.after(12, step) if progress < 1.0 else None
+
+        self.section_style_job = self.window.after_idle(step)
 
     def label(self, parent, text, size, color=TEXT, bold=False):
         return tk.Label(parent, text=text, bg=parent.cget('bg'), fg=color, bd=0,
@@ -523,6 +565,9 @@ class StatsWindow:
             return
         self.closed = True
         self.tooltip.close()
+        for job in (self.sleep_prepare_job, self.section_style_job):
+            if job is not None:
+                self.window.after_cancel(job)
         if self.native:
             self.native.stop()
         if self.sleep_page:self.sleep_page.close()
