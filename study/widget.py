@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from study_core import COLORS, Store, Timer, format_time, now_moscow
+from sleep_days import SleepStore
 from page_transitions import PageStack
 
 from app_paths import ROOT, CODE_ROOT
@@ -69,6 +70,8 @@ class App:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.store = timer.store if timer else Store(self.folder / "study-time.sqlite3")
         self.timer = timer or Timer(self.store)
+        self.sleep_data = SleepStore(self.store.db)
+        self.activity_signature = None
         self.scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self.rows = {}
         self.categories = []
@@ -140,7 +143,9 @@ class App:
         tk.Checkbutton(day_flags,text='Выходной',variable=self.day_off,
                        command=self.toggle_day_off,bg=BG,fg=MUTED,activebackground=BG,
                        activeforeground=TEXT,selectcolor=PANEL,bd=0,highlightthickness=0,
-                       font=('Segoe UI',9),cursor='hand2').pack(anchor='w')
+                       font=('Segoe UI',9),cursor='hand2').pack(side='left')
+        self.activity_percent = self.label(day_flags, '—', 10, color='#AFC3F2', bold=True)
+        self.activity_percent.pack(side='right')
         self.total = self.label(self.timer_page, "00:00:00", 39, color=YELLOW, family="Consolas", bold=True)
         self.total.pack(pady=(self.p(12), 0))
         self.session = self.label(self.timer_page, "Выбери категорию и начни занятие", 10, color=MUTED)
@@ -209,6 +214,9 @@ class App:
             self.sleep_page.refresh(force=True)
         self.page_stack.show(self.timer_page if page=='timer' else self.sleep_page,direction=1 if page=='sleep' else -1)
         self.page = page
+        if page=='timer':
+            self.activity_signature = None
+            self.refresh()
         for name,button in self.tab_buttons.items():
             button.configure(bg=YELLOW if name==page else PANEL,fg=BG if name==page else TEXT)
 
@@ -278,8 +286,8 @@ class App:
                 title = self.label(row, category["title"], 11, bold=True)
                 title.configure(anchor="w", justify="left", cursor="hand2")
                 title.pack(side="left", fill="both", expand=True, padx=self.p(13), pady=self.p(12))
-                for target in (row, title, daily, numbers):
-                    target.bind("<Button-1>", lambda e, c=cid: self.select(c))
+                for target in (row, stripe, title, daily, numbers):
+                    target.bind("<Button-1>", lambda e, c=cid: self.click_category(c))
                     target.bind("<Button-3>", lambda e, c=cid: self.show_category_actions(c))
                     target.bind("<Double-Button-1>", lambda e, c=cid: self.edit_category(c))
                 self.rows[cid] = dict(row=row, stripe=stripe, title=title, numbers=numbers,
@@ -332,6 +340,12 @@ class App:
         self.timer.selected = cid
         self.store.set_setting("selected", cid)
         self.refresh()
+
+    def click_category(self, cid):
+        if self.timer.active is not None and self.timer.active != cid:
+            self.toggle(cid)
+        else:
+            self.select(cid)
 
     def close_category_actions(self):
         if self.category_actions:self.category_actions.close()
@@ -396,18 +410,28 @@ class App:
         if self.sleep_page:self.sleep_page.refresh(force=True)
 
     def refresh(self):
-        today = now_moscow().date()
+        now = now_moscow()
+        today = now.date()
         if self.follow_today:
             self.day = today
         suffix = " · сегодня" if self.day == today else ""
         start=self.store.groups.start(self.day);end=self.store.groups.end(self.day)
-        off = str(start) in self.store.days_off()
+        days_off = self.store.days_off()
+        off = str(start) in days_off
         if self.day_off.get()!=off:self.day_off.set(off)
         if off:suffix += ' · выходной'
         weekdays = ("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
         label=f"{weekdays[self.day.weekday()]}, {self.day:%d.%m.%Y}" if start==end else f'{start:%d.%m} — {end:%d.%m.%Y}'
         self.date_text.configure(text=label+suffix)
-        self.total.configure(text=format_time(self.timer.day_time(self.day)))
+        study_seconds = self.timer.day_time(self.day)
+        self.total.configure(text=format_time(study_seconds))
+        if self.page == 'timer':
+            signature = (self.day, int(now.timestamp()), int(study_seconds), off, self.sleep_data.revision)
+            if signature != self.activity_signature:
+                report = self.sleep_data.activity_report(self.day, self.day, self.timer.totals, days_off)
+                ratio = report['ratio']
+                self.activity_percent.configure(text=f'{ratio*100:.1f} %' if ratio is not None else '—')
+                self.activity_signature = signature
         active = next((c for c in self.categories if c["id"] == self.timer.active), None)
         selected = next((c for c in self.categories if c["id"] == self.timer.selected), None)
         active_day = self.timer.active_day or today
@@ -466,19 +490,41 @@ class App:
         entry = tk.Entry(body, textvariable=name, bg=PANEL, fg=TEXT, insertbackground=TEXT,
                          relief="flat", font=("Segoe UI", 12), width=27)
         entry.pack(fill="x", pady=(self.p(10), self.p(18)), ipady=self.p(7))
-        color = tk.StringVar(value=category["color"] if category else COLORS[len(self.categories) % len(COLORS)])
+        selected_color = category["color"] if category else COLORS[len(self.categories) % len(COLORS)]
         palette = tk.Frame(body, bg=BG)
         palette.pack(fill="x")
-        for shade in COLORS:
-            tk.Radiobutton(palette, variable=color, value=shade, bg=BG, fg=shade, selectcolor=BG,
-                           activebackground=BG, activeforeground=shade, text="●", font=("Segoe UI", 18),
-                           indicatoron=True, bd=0, highlightthickness=0).pack(side="left")
+        palette.columnconfigure(tuple(range(len(COLORS))), weight=1, uniform="color")
+        swatches = {}
+
+        def select_color(shade):
+            nonlocal selected_color
+            selected_color = shade
+            for candidate, swatch in swatches.items():
+                swatch.itemconfigure("selection", state="normal" if candidate == shade else "hidden")
+            return "break"
+
+        center = self.p(17) + self.p(1)
+        for column, shade in enumerate(COLORS):
+            swatch = tk.Canvas(palette, width=self.p(34), height=self.p(34), bg=BG, bd=0,
+                               cursor="hand2", takefocus=True, highlightthickness=self.p(1),
+                               highlightbackground=BG, highlightcolor=MUTED)
+            swatch.grid(row=0, column=column)
+            ring = self.p(14)
+            swatch.create_oval(center-ring, center-ring, center+ring, center+ring,
+                               outline=TEXT, width=self.p(2), tags="selection")
+            radius = self.p(10)
+            swatch.create_oval(center-radius, center-radius, center+radius, center+radius,
+                               fill=shade, outline="")
+            swatch.bind("<Button-1>", lambda event, shade=shade: select_color(shade))
+            swatch.bind("<space>", lambda event, shade=shade: select_color(shade))
+            swatches[shade] = swatch
+        select_color(selected_color)
         error = self.label(body, "", 9, color="#F09898")
         error.pack(pady=self.p(8))
 
         def save(event=None):
             try:
-                cid = self.store.save_category(name.get(), color.get(), category_id)
+                cid = self.store.save_category(name.get(), selected_color, category_id)
                 self.timer.selected = cid
                 self.store.set_setting("selected", cid)
             except ValueError as exc:

@@ -134,6 +134,43 @@ class Store:
                             (category_id,start,end))
         return removed
 
+    def adjust_category_day(self, category_id, day, seconds):
+        """Apply a signed correction without replacing the other original days."""
+        try:
+            valid=not isinstance(seconds,bool) and isinstance(seconds,(int,float)) and math.isfinite(seconds) and seconds!=0
+        except OverflowError:
+            valid=False
+        if not valid:raise ValueError('Укажи корректное время больше нуля.')
+        day=date.fromisoformat(str(day)).isoformat()
+        start,end=str(self.groups.start(day)),str(self.groups.end(day))
+        changes={}
+        with self.db:
+            if not self.db.execute('SELECT 1 FROM categories WHERE id=?',(category_id,)).fetchone():
+                raise ValueError('Категория не найдена.')
+            if seconds>0:
+                self.db.execute('''INSERT INTO daily_totals(category_id,day,seconds) VALUES(?,?,?)
+                    ON CONFLICT(category_id,day) DO UPDATE SET seconds=seconds+excluded.seconds''',
+                    (category_id,day,seconds))
+                changes[(category_id,day)]=seconds
+            else:
+                remaining=-seconds
+                rows=self.db.execute('''SELECT day,seconds FROM daily_totals
+                    WHERE category_id=? AND day BETWEEN ? AND ? ORDER BY (day=?) DESC,day DESC''',
+                    (category_id,start,end,day)).fetchall()
+                for row in rows:
+                    if remaining<=0:break
+                    removed=min(remaining,row['seconds'])
+                    if removed<=0:continue
+                    if removed==row['seconds']:
+                        self.db.execute('DELETE FROM daily_totals WHERE category_id=? AND day=?',
+                                        (category_id,row['day']))
+                    else:
+                        self.db.execute('UPDATE daily_totals SET seconds=seconds-? WHERE category_id=? AND day=?',
+                                        (removed,category_id,row['day']))
+                    changes[(category_id,row['day'])]=-removed
+                    remaining-=removed
+        return changes
+
     def setting(self, key, default=None):
         row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row[0] if row else default
@@ -238,6 +275,16 @@ class Timer:
         self.store.add_time(amounts)
         for key,seconds in amounts.items():
             self.totals[key]=self.totals.get(key,0.0)+seconds
+
+    def adjust_category_day(self, category_id, day, seconds):
+        self.tick()
+        self.flush()
+        changes=self.store.adjust_category_day(category_id,day,seconds)
+        for key,delta in changes.items():
+            value=self.totals.get(key,0.0)+delta
+            if value>0:self.totals[key]=value
+            else:self.totals.pop(key,None)
+        return sum(changes.values())
 
     def category_time(self, category_id, day=None):
         selected=str(self.store.groups.start(day)) if day is not None else None

@@ -301,7 +301,9 @@ class TasksBrowser:
         row.locator('[data-aria-label="Task title"]').click()
         try:
             row.get_by_role('textbox',name='Task title',exact=True).wait_for(state='visible')
-            date_button=row.locator('[role="button"][aria-label^="Scheduled for "]')
+            # Google renders both compact and expanded date controls in a row.
+            # Only the visible control belongs to the active editor layout.
+            date_button=row.locator('[role="button"][aria-label^="Scheduled for "]:visible').first
             if date_button.count():
                 label=date_button.get_attribute('aria-label')
                 try:parse_due(label)
@@ -318,7 +320,7 @@ class TasksBrowser:
         row=self.row(remote_id)
         row.locator('[data-aria-label="Task title"]').click()
         try:
-            button=row.locator('[role="button"][aria-label^="Scheduled for "]')
+            button=row.locator('[role="button"][aria-label^="Scheduled for "]:visible').first
             button.wait_for(state='visible')
             return self.picker_date_label(button)
         finally:

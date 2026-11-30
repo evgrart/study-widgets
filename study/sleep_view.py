@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 import os
 import tkinter as tk
 from tkinter import messagebox
-from sleep_days import SleepStore, stamp, night_day, times_for_day
+from sleep_days import stamp, night_day, times_for_day
 from study_core import MOSCOW, format_time, now_moscow
 
 BG, PANEL, TEXT, MUTED = '#16191F', '#20252E', '#F2F3F5', '#9DA5B3'
@@ -21,7 +21,7 @@ class SleepPane(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent,bg=BG)
         self.app, self.p = app, app.p
-        self.data = SleepStore(app.store.db)
+        self.data = app.sleep_data
         self.mode = 'day'
         self.signature = None
         self.last_second = None

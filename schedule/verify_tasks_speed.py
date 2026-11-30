@@ -88,7 +88,32 @@ def check_real_picker():
         finally:browser.close()
 
 
+def check_duplicate_date_controls():
+    """Responsive Google rows retain a hidden copy of the editor date button."""
+    with sync_playwright() as driver:
+        browser=driver.chromium.launch(channel='msedge',headless=True)
+        try:
+            page=browser.new_page();reader=TasksBrowser(page)
+            for hidden_first in (True,False):
+                for method in ('exact_date_label','completed_date_label'):
+                    hidden='<div role="button" aria-label="Scheduled for 1 week ago" style="display:none" onclick="window.hiddenClicked=true"></div>'
+                    visible='<div role="button" aria-label="Scheduled for 1 week ago" onclick="document.querySelector(\'dialog\').showModal()">1 week ago</div>'
+                    controls=hidden+visible if hidden_first else visible+hidden
+                    page.set_content('''<section data-task-list-id="list" data-num-completed="1"><h2>My Tasks</h2>
+                        <div role="listitem" data-id="row"><span data-task-id="row" data-aria-label="Task title">Lesson</span>
+                        <input role="textbox" aria-label="Task title" value="Lesson">'''+controls+'''</div></section>
+                        <dialog aria-label="Date picker"><span id="day">6 November 2026</span><span id="selected">Selected</span>
+                        <button data-date-num="6" aria-pressed="true" aria-labelledby="day selected"></button>
+                        <button onclick="window.cancelled=true;document.querySelector('dialog').close()">Cancel</button>
+                        <button onclick="window.saved=true">Done</button></dialog>''')
+                    page.evaluate('window.cancelled=window.saved=window.hiddenClicked=false')
+                    assert getattr(reader,method)('row')=='Scheduled for November 6, 2026'
+                    assert page.evaluate('window.cancelled && !window.saved && !window.hiddenClicked')
+        finally:browser.close()
+
+
 if __name__=='__main__':
     unittest.main(exit=False)
     check_real_picker()
+    check_duplicate_date_controls()
     print('Exact date picker read and lightweight snapshot: OK')

@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory() as folder:
         menu=app.category_actions;assert menu is not None
         menu.window.geometry('+20000+20000');root.update()
         assert menu.action.cget('text')=='Очистить'
-        assert menu.window.winfo_height()<app.p(60)
+        assert menu.add_action.cget('text')=='Добавить'
+        assert menu.subtract_action.cget('text')=='Отнять'
+        assert menu.window.winfo_height()<app.p(160)
         assert app.timer.active==a  # Opening a menu does not change a running session.
         menu.action.invoke();root.update()
         assert app.rows[a]['daily'].cget('text')=='00:00:00'
