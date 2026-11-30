@@ -36,16 +36,20 @@ def main():
         app.day_off.set(False);app.toggle_day_off();root.update()
         assert stats.report.total==7215 and timer.active==cid
         app.show_page('sleep');root.update()
-        pane=app.sleep_page;pane.navigate(-1);pane.day_off.set(True);pane.toggle_day_off()
-        assert store.days_off()=={'2026-11-03'} and app.day_off.get()
+        pane=app.sleep_page;pane.navigate(-1)
+        assert [child.cget('text') for child in pane.inner.winfo_children()
+                if isinstance(child,tk.Checkbutton)]==['Не спал']
         app.show_page('timer')
+        checkbox=next(child for child in app.activity_percent.master.winfo_children() if isinstance(child,tk.Checkbutton))
+        checkbox.invoke()
+        assert store.days_off()=={'2026-11-03'}
         assert app.day_off.get() and 'выходной' in app.date_text.cget('text')
         app.close()
         store=Store(folder/'test.sqlite3')
         assert store.days_off()=={'2026-11-03'} and store.totals()[(cid,'2026-11-04')]==7215
         store.close();assert not errors,errors
     print(json.dumps(dict(day_off_toggle=True,annotated_in_charts=True,live_time_preserved=True,
-                         exclusions_reversible=True,sleep_toggle_same_flag=True,persisted=True)))
+                         exclusions_reversible=True,checkbox_only_on_timer=True,persisted=True)))
 
 
 if __name__=='__main__':main()

@@ -563,9 +563,10 @@ class App:
             self.show_error("")
         except Exception:
             self.show_error("Не удалось сохранить время. Оставь приложение открытым.")
-        self.refresh()
-        if self.page=='sleep' and self.sleep_page:
-            self.sleep_page.refresh()
+        if self.page_stack.job is None:
+            self.refresh()
+            if self.page=='sleep' and self.sleep_page:
+                self.sleep_page.refresh()
         if self.stats is not None and self.stats.window.state()=='normal':
             self.stats.refresh()
         state = (self.timer.active,self.timer.active_day,self.day,len(self.categories),self.root.state(),self.page)

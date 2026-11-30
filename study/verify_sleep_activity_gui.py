@@ -44,13 +44,15 @@ def main():
         assert pane.activity_percent.cget('text')=='40.0 %'
         app.toggle(cid);clock.advance(600);timer.tick();pane.refresh()
         assert pane.activity_percent.cget('text')=='41.9 %'
-        pane.day_off.set(True);pane.toggle_day_off()
+        app.tab_buttons['timer'].invoke();root.update()
+        checkbox.invoke()
+        assert percent.cget('text')=='—'
+        app.tab_buttons['sleep'].invoke();root.update()
         assert pane.activity_percent.cget('text')=='—'
         assert pane.activity_detail.cget('text')=='Выходной'
         app.tab_buttons['timer'].invoke();root.update()
-        assert percent.cget('text')=='—'
+        checkbox.invoke()
         app.tab_buttons['sleep'].invoke();root.update()
-        pane.day_off.set(False);pane.toggle_day_off()
         assert pane.activity_percent.cget('text')=='41.9 %'
         previous=wake-timedelta(days=1)
         pane.data.save(previous.replace(hour=18),previous,day='2026-11-04')

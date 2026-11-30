@@ -35,14 +35,13 @@ class SleepPane(tk.Frame):
         self.delete_buttons = {}
         self.canvas = tk.Canvas(self,bg=BG,highlightthickness=0,bd=0,yscrollincrement=1,width=1,height=1)
         self.canvas.pack(fill='both',expand=True)
-        self.inner = tk.Frame(self.canvas,bg=BG,padx=self.p(22),pady=self.p(8))
+        self.inner = tk.Frame(self.canvas,bg=BG,padx=self.p(22),pady=self.p(4))
         self.item = self.canvas.create_window(0,0,window=self.inner,anchor='nw')
         self.inner.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all')))
         self.canvas.bind('<Configure>',self.resize)
-        app.label(self.inner,'Сон',17,bold=True).pack(anchor='w')
-        self.status = app.label(self.inner,'',10,color=ACCENT)
+        app.label(self.inner,'Сон',17,bold=True).pack(anchor='w',pady=(0,self.p(4)))
+        self.status = app.label(self.inner,'Сначала отметь «Проснулся», затем «Лёг спать».',10,color=ACCENT)
         self.status.configure(justify='left',anchor='w',wraplength=self.p(335))
-        self.status.pack(fill='x',pady=(self.p(7),self.p(12)))
         status_actions=tk.Frame(self.inner,bg=BG)
         self.status_actions=status_actions
         status_actions.pack(fill='x',pady=(0,self.p(10)))
@@ -71,11 +70,6 @@ class SleepPane(tk.Frame):
         self.period.pack(side='left',expand=True)
         app.button(nav,'›',lambda:self.navigate(1),small=True).pack(side='left')
         app.button(nav,'Сегодня',self.today,small=True).pack(side='right',padx=(self.p(5),0))
-        self.day_off=tk.BooleanVar(value=False)
-        self.off_check=tk.Checkbutton(self.inner,text='Выходной',variable=self.day_off,command=self.toggle_day_off,
-                       bg=BG,fg=MUTED,activebackground=BG,activeforeground=TEXT,selectcolor=PANEL,
-                       bd=0,highlightthickness=0,font=('Segoe UI',9),cursor='hand2')
-        self.off_check.pack(anchor='w',pady=(0,self.p(9)))
         self.sleepless=tk.BooleanVar(value=False)
         self.sleepless_check=tk.Checkbutton(self.inner,text='Не спал',variable=self.sleepless,command=self.toggle_sleepless,
                        bg=BG,fg=MUTED,activebackground=BG,activeforeground=TEXT,selectcolor=PANEL,
@@ -121,7 +115,7 @@ class SleepPane(tk.Frame):
     def resize(self,event):
         self.canvas.itemconfigure(self.item,width=event.width)
         width=max(self.p(200),event.width-self.p(46))
-        for name in ('status','error','off_check','activity_detail'):
+        for name in ('status','error','activity_detail'):
             label=getattr(self,name,None)
             if label:label.configure(wraplength=max(self.p(160),width))
 
@@ -142,12 +136,6 @@ class SleepPane(tk.Frame):
 
     def today(self):
         self.select_day(now_moscow().date())
-
-    def toggle_day_off(self):
-        self.app.store.set_day_off(self.anchor,self.day_off.get())
-        self.app.refresh()
-        if self.app.stats:self.app.stats.refresh(force=True)
-        self.refresh(force=True)
 
     def mark_bed(self):
         self._mark(lambda:self.data.mark_bed(self.anchor))
@@ -258,15 +246,13 @@ class SleepPane(tk.Frame):
             self.refresh(force=True)
 
     def refresh(self,force=False):
-        now=now_moscow()
-        second=int(now.timestamp())
+        second=int(now_moscow().timestamp())
         if not force and self.last_second==second:return
         self.last_second=second
         self.latency_button.configure(text=f'Засыпание: {self.data.latency_minutes} мин')
         days_off=self.app.store.days_off()
         start=self.data.groups.start(self.anchor);end=self.data.groups.end(self.anchor)
         off=str(start) in days_off
-        if self.day_off.get()!=off:self.day_off.set(off)
         self.sleepless.set(str(self.anchor) in self.data.groups.nights())
         self.period.configure(text=f'{self.anchor:%d.%m.%Y}' if start==end else f'{start:%d.%m} — {end:%d.%m.%Y}')
         self.refresh_naps()
@@ -285,21 +271,11 @@ class SleepPane(tk.Frame):
                 if ratio is not None else '')
         for label,text in ((self.activity_percent,percent),(self.activity_detail,detail)):
             if label.cget('text')!=text:label.configure(text=text)
-        current=self.focus_record if self.focus_record and self.focus_record['wake_at'] and (
-            not self.focus_record['bed_at'] or stamp(self.focus_record['bed_at'])>now) else None
         self.delete_current.configure(state='normal' if self.focus_record else 'disabled')
-        if current:
-            wake=stamp(current['wake_at'])
-            duration=short_duration((now-wake).total_seconds())
-            self.status.configure(text=f'Проснулся {wake:%d.%m в %H:%M} · бодрствую {duration}')
-        elif self.focus_record:
-            self.status.configure(text='')
-        else:
-            self.status.configure(text='Сначала отметь «Проснулся», затем «Лёг спать».')
-        if self.status.cget('text'):
-            if not self.status.winfo_manager():
-                self.status.pack(fill='x',pady=(self.p(7),self.p(12)),before=self.status_actions)
-        else:self.status.pack_forget()
+        if self.focus_record:
+            self.status.pack_forget()
+        elif not self.status.winfo_manager():
+            self.status.pack(fill='x',pady=(self.p(7),self.p(12)),before=self.status_actions)
         self.bed_button.configure(state='normal')
 
     def delete_record(self,row,parent=None):
