@@ -158,7 +158,6 @@ class WeekWidget:
         for text, action, width in [("‹", lambda:self.change_week(-1), 3),
                                      ("Сегодня", self.today, 8),
                                      ("›", lambda:self.change_week(1), 3),
-                                     ("↻", lambda:self.refresh(True), 3),
                                      ("Задания" if self.side_view=='deadlines' else "Дедлайны", self.toggle_side_view, 9),
                                      ("−", self.minimize, 3),
                                      ("□", self.toggle_maximize, 3),
