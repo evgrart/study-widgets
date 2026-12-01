@@ -151,12 +151,13 @@ def week_tasks(items, first_day, completed=False):
 
 
 def sidebar_tasks(items, today):
-    """Undated first, unfinished overdue tasks, and today through seven days ahead."""
+    """Undated tasks still open or pending, unfinished overdue tasks, and the next seven days."""
     finish=today+timedelta(days=7)
     selected=[]
     for task in items:
         if not task.due:
-            selected.append(task)
+            if not task.completed or task.pending:
+                selected.append(task)
             continue
         due=date.fromisoformat(task.due)
         if (due<today and not task.completed) or today<=due<=finish:

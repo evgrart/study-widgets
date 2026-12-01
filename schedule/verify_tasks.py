@@ -114,9 +114,10 @@ class TaskTests(unittest.TestCase):
         rows=[Task('old','Old unfinished','2026-10-01'),Task('old-done','Old done','2026-11-04',True),
               Task('today','Today done','2026-11-05',True),Task('week','Week ahead','2026-11-12'),
               Task('later','Too far','2026-11-13'),Task('none','Undated',None),
-              Task('none-done','Undated completed',None,True)]
+              Task('none-done','Undated completed',None,True),
+              Task('none-pending','Undated pending completion',None,True,pending='status')]
         shown=sidebar_tasks(rows,date(2026,11,5))
-        self.assertEqual({t.id for t in shown},{'old','today','week','none','none-done'})
+        self.assertEqual({t.id for t in shown},{'old','today','week','none','none-pending'})
         self.assertTrue(all(t.due is None for t in shown[:2]))
         self.assertNotIn('today',{t.id for t in sidebar_tasks(rows,date(2026,11,6))})
 
