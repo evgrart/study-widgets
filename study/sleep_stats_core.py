@@ -20,31 +20,50 @@ def timing(values):
 
 
 def sleep_report(data,start,end,study_totals,days_off=()):
-    days_off=tuple(days_off)
+    today=data.wall().astimezone(MOSCOW).date()
+    nights=data.groups.nights()
+    groups=data.groups.calendar_groups()
+    raw_naps=data.naps()
+    records=data.logical_records() if start is None or nights else []
+    if start is None and end is None:
+        days_with_records={row['day'] for row in records}
+        days_with_records.update(groups.get(nap['day'],(nap['day'],))[0] for nap in raw_naps)
+        start=min((date.fromisoformat(day) for day in days_with_records | nights),default=today)
+        end=max(start,today)
+    activity_start,activity_end=start,end
     if start==end:start=end=data.groups.start(start)
-    episodes=[e for e in data.episodes() if start<=date.fromisoformat(e['day'])<=end]
-    days=[start+timedelta(days=i) for i in range((end-start).days+1)]
-    daily={day:[e for e in episodes if e['day']==day.isoformat() and not e['needs_review']] for day in days}
-    naps=[]
     all_episodes=data.episodes()
-    for nap in data.naps():
-        day=data.groups.start(nap['day'])
+    episodes=[e for e in all_episodes if start<=date.fromisoformat(e['day'])<=end]
+    days=[start+timedelta(days=i) for i in range((end-start).days+1)]
+    daily={day:[] for day in days}
+    for episode in episodes:
+        if not episode['needs_review']:
+            daily[date.fromisoformat(episode['day'])].append(episode)
+    naps=[]
+    nap_daily={day:[] for day in days}
+    for nap in raw_naps:
+        day=date.fromisoformat(groups.get(nap['day'],(nap['day'],))[0])
         if not start<=day<=end:continue
         # If a night is later edited across an existing nap, do not count it twice.
         overlap=sum(max(0,(min(nap['end'],e['wake'])-max(nap['start'],e['bed'])).total_seconds()) for e in all_episodes)
-        naps.append(dict(nap,logical_day=str(day),counted_seconds=max(0,nap['seconds']-overlap)))
-    nap_daily={day:[n for n in naps if n['logical_day']==str(day)] for day in days}
+        entry=dict(nap,logical_day=str(day),counted_seconds=max(0,nap['seconds']-overlap))
+        naps.append(entry)
+        nap_daily[day].append(entry)
     nap_totals={d:sum(n['counted_seconds'] for n in group) for d,group in nap_daily.items()}
     totals={d:sum(e['seconds'] for e in group)+nap_totals[d] if group or nap_daily[d] else None for d,group in daily.items()}
     recorded=[value for value in totals.values() if value is not None]
     primary=[max(group,key=lambda e:e['seconds']) for group in daily.values() if group]
     qualities=[e['quality'] for e in episodes if e['quality'] is not None]
-    today=data.wall().astimezone(MOSCOW).date()
-    expected=sum(d<=today and data.groups.start(d)==d for d in days)
+    expected=sum(d<=today and groups.get(d.isoformat(),(d.isoformat(),))[0]==d.isoformat() for d in days)
     completed_days=sum((bool(group) or bool(nap_daily[d])) and d<=today for d,group in daily.items())
-    activity=data.activity_report(start,end,study_totals,days_off)
+    split_groups=data.completed_sleepless_groups(records)
+    days_off=tuple(days_off)
+    activity=data.activity_report(activity_start,activity_end,study_totals,days_off,split_groups=split_groups)
+    calendar_days_off=data.groups.calendar_days_off(days_off,split_groups)
+    sleepless=tuple(sorted(d for d in nights if start.isoformat()<=d<=end.isoformat()))
     return dict(start=start,end=end,days=days,episodes=episodes,daily=daily,totals=totals,
         naps=naps,nap_daily=nap_daily,nap_totals=nap_totals,nap_seconds=sum(nap_totals.values()),
+        total_seconds=sum(recorded),
         mean_seconds=statistics.mean(recorded) if recorded else None,
         median_seconds=statistics.median(recorded) if recorded else None,
         min_seconds=min(recorded) if recorded else None,max_seconds=max(recorded) if recorded else None,
@@ -53,6 +72,5 @@ def sleep_report(data,start,end,study_totals,days_off=()):
         quality=statistics.mean(qualities) if qualities else None,quality_n=len(qualities),
         latency_n=sum(e['latency_reported'] for e in episodes),awake_n=sum(e['awake_minutes'] is not None for e in episodes),
         review_n=sum(e['needs_review'] for e in episodes),activity=activity,
-        sleepless_days=tuple(sorted(d for d in data.groups.nights() if start.isoformat()<=d<=end.isoformat())),
-        sleepless_nights=sum(start.isoformat()<=d<=end.isoformat() for d in data.groups.nights()),
-        off_days=tuple(sorted(str(d) for d in days_off if start.isoformat()<=str(d)<=end.isoformat())))
+        sleepless_days=sleepless,sleepless_nights=len(sleepless),
+        off_days=tuple(sorted(d for d in calendar_days_off if activity_start.isoformat()<=d<=activity_end.isoformat())))

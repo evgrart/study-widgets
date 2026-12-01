@@ -5,7 +5,8 @@ import tkinter as tk
 from tkinter import font as tkfont
 
 from study_core import format_time, now_moscow
-from stats_core import build_report, move_period, period_label, short_time, WEEKDAYS
+from stats_core import (build_report, chart_period_label, chart_spans, move_period,
+                        period_label, short_time, PERIOD_MODES, WEEKDAYS)
 from page_transitions import PageStack
 
 BG = '#16191F'
@@ -91,7 +92,7 @@ class StatsWindow:
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<Escape>', lambda e: self.close())
         self.mode = app.store.setting('stats_mode', 'week')
-        if self.mode not in ('day', 'week', 'month'):
+        if self.mode not in dict(PERIOD_MODES):
             self.mode = 'week'
         self.anchor = app.day
         self.follow_current = self.anchor == now_moscow().date()
@@ -128,15 +129,19 @@ class StatsWindow:
         toolbar = tk.Frame(self.study_page, bg=BG)
         toolbar.pack(fill='x', padx=self.p(24), pady=(0,self.p(16)))
         self.mode_buttons = {}
-        for mode, title in (('day','День'),('week','Неделя'),('month','Месяц')):
+        for mode, title in PERIOD_MODES:
             button = app.button(toolbar, title, lambda m=mode: self.set_mode(m), small=True)
             button.pack(side='left', padx=(0,self.p(4)))
             self.mode_buttons[mode] = button
-        app.button(toolbar, 'Сегодня', self.today, small=True).pack(side='right', padx=(self.p(10),0))
-        app.button(toolbar, '›', lambda: self.navigate(1), small=True).pack(side='right')
+        today_button = app.button(toolbar, 'Сегодня', self.today, small=True)
+        today_button.pack(side='right', padx=(self.p(10),0))
+        next_button = app.button(toolbar, '›', lambda: self.navigate(1), small=True)
+        next_button.pack(side='right')
         self.period = self.label(toolbar, '', 11, bold=True)
         self.period.pack(side='right', padx=self.p(14))
-        app.button(toolbar, '‹', lambda: self.navigate(-1), small=True).pack(side='right')
+        previous_button = app.button(toolbar, '‹', lambda: self.navigate(-1), small=True)
+        previous_button.pack(side='right')
+        self.date_buttons = (previous_button, next_button, today_button)
 
         summary = tk.Frame(self.study_page, bg=BG)
         summary.pack(fill='x', padx=self.p(24), pady=(0,self.p(18)))
@@ -255,6 +260,8 @@ class StatsWindow:
         self.refresh(force=True)
 
     def navigate(self, delta):
+        if self.mode == 'all':
+            return
         self.anchor = move_period(self.mode,self.anchor,delta)
         self.follow_current = False
         self.tooltip.hide()
@@ -278,22 +285,29 @@ class StatsWindow:
             return
         if self.follow_current:
             self.anchor = now_moscow().date()
-        signature = (self.mode,self.anchor,
+        anchor = now_moscow().date() if self.mode == 'all' else self.anchor
+        days_off = self.app.store.days_off()
+        groups = self.app.store.groups
+        nights = groups.nights()
+        split_groups = self.app.sleep_data.completed_sleepless_groups() if nights else set()
+        signature = (self.mode,anchor,
                      tuple((cid,day,int(seconds)) for (cid,day),seconds in sorted(self.app.timer.totals.items())),
                      tuple((c['id'],c['title'],c['color']) for c in self.app.categories),
-                     tuple(sorted(self.app.store.days_off())),tuple(sorted(self.app.store.groups.nights())))
+                     tuple(sorted(days_off)),tuple(sorted(nights)),tuple(sorted(split_groups)))
         if not force and signature == self.signature:
             return
         self.signature = signature
-        grouped=self.app.store.groups.totals(self.app.timer.totals)
-        anchor=self.app.store.groups.start(self.anchor) if self.mode=='day' else self.anchor
-        self.report = build_report(grouped,self.app.categories,self.mode,anchor,self.app.store.days_off())
+        totals = groups.totals(self.app.timer.totals, split_groups=split_groups)
+        self.report = build_report(totals, self.app.categories, self.mode, anchor,
+                                   groups.calendar_days_off(days_off, split_groups))
         report = self.report
         self.period.configure(text=period_label(self.mode,anchor))
         if self.mode=='day' and report.days_off:
             self.period.configure(text=period_label(self.mode,anchor)+' · Выходной')
         for mode,button in self.mode_buttons.items():
             button.configure(bg=YELLOW if mode==self.mode else PANEL, fg=BG if mode==self.mode else TEXT)
+        for button in self.date_buttons:
+            button.configure(state='disabled' if self.mode=='all' else 'normal')
         if self.mode == 'day':
             active = [c for c in report.categories if report.category_totals[c['id']] > 0]
             leader = active[0] if active else None
@@ -317,8 +331,11 @@ class StatsWindow:
             title.configure(text=a)
             value.configure(text=b,font=('Segoe UI',16 if len(b)>17 else 21,'bold'))
             note.configure(text=c)
-        self.chart_title.configure(text='Время по категориям' if self.mode=='day' else 'Время по дням')
-        self.chart_note.configure(text='Наведи на полосу — покажу точное время' if self.mode=='day' else 'Выходные выделены отдельно · нажми на день')
+        self.chart_title.configure(text={'day':'Время по категориям', 'all':'Время по месяцам'}.get(self.mode,'Время по дням'))
+        self.chart_note.configure(text={
+            'day':'Наведи на полосу — покажу точное время',
+            'all':'Нажми на столбец, чтобы открыть месяц',
+        }.get(self.mode, 'Выходные выделены отдельно · нажми на день'))
         first = f'История с {report.first_recorded_day:%d.%m.%Y}' if report.first_recorded_day else 'История появится после первого занятия'
         self.footer.configure(text=first+'  ·  Москва')
         self.update_legend()
@@ -450,7 +467,9 @@ class StatsWindow:
         canvas,report = self.chart,self.report
         width,height = max(canvas.winfo_width(),self.p(350)),max(canvas.winfo_height(),self.p(230))
         left,right,top,bottom = self.p(55),width-self.p(13),self.p(22),height-self.p(45)
-        maximum = max(report.daily_totals.values(),default=0)
+        spans = chart_spans(report.days, self.mode)
+        totals = [sum(report.daily_totals[day] for day in span) for span in spans]
+        maximum = max(totals, default=0)
         step = self.axis_step(maximum)
         upper = max(step,math.ceil(maximum/step)*step)
         count = int(round(upper/step))
@@ -460,21 +479,26 @@ class StatsWindow:
             canvas.create_line(left,y,right,y,fill=LINE)
             label = (f'{value/3600:g} ч' if upper>=3600 else f'{value/60:g} м').replace('.',',')
             canvas.create_text(left-self.p(8),y,anchor='e',text=label,fill=MUTED,font=('Segoe UI',8))
-        slot = (right-left)/len(report.days)
+        slot = (right-left)/len(spans)
         bar_width = slot*(.60 if self.mode=='week' else .72)
         today = now_moscow().date()
-        for index,day in enumerate(report.days):
+        for index, span in enumerate(spans):
+            day = span[0]
+            all_time = self.mode == 'all'
+            total = totals[index]
+            values = {category['id']: sum(report.series[d][category['id']] for d in span)
+                      for category in report.categories}
             center = left+(index+.5)*slot
             x1,x2 = center-bar_width/2,center+bar_width/2
-            is_off=day in report.days_off
+            is_off=not all_time and day in report.days_off
             if is_off:
                 canvas.create_rectangle(center-slot/2+1,top,center+slot/2-1,bottom,fill='#35303B',outline='',tags='day-off')
                 canvas.create_text(center,top+self.p(12),text='Вых.' if self.mode=='week' else '·',fill='#E5BC79',font=('Segoe UI',9,'bold'),tags='day-off')
-            elif day==today:
+            elif not all_time and day==today:
                 canvas.create_rectangle(center-slot/2+1,top,center+slot/2-1,bottom,fill='#283342',outline='')
             y = bottom
             for category in sorted(report.categories,key=lambda c:c['id']):
-                seconds = report.series[day][category['id']]
+                seconds = values[category['id']]
                 if seconds<=0:
                     continue
                 new_y = y-(bottom-top)*seconds/upper
@@ -483,13 +507,17 @@ class StatsWindow:
             if self.mode=='week':
                 canvas.create_text(center,bottom+self.p(14),text=WEEKDAYS[day.weekday()],fill='#E5BC79' if is_off else TEXT,font=('Segoe UI',9,'bold'))
                 canvas.create_text(center,bottom+self.p(31),text=f'{day:%d.%m}',fill=MUTED,font=('Segoe UI',8))
-                if report.daily_totals[day]>0:
-                    canvas.create_text(center,y-self.p(9),text=short_time(report.daily_totals[day]),fill=MUTED,font=('Segoe UI',8))
+                if total>0:
+                    canvas.create_text(center,y-self.p(9),text=short_time(total),fill=MUTED,font=('Segoe UI',8))
+            elif all_time:
+                if index % ((len(spans)+7)//8) == 0:
+                    canvas.create_text(center,bottom+self.p(16),text=f'{day:%m.%y}',fill=MUTED,font=('Segoe UI',8))
             elif day.day==1 or day.day%5==0 or day==report.end:
                 canvas.create_text(center,bottom+self.p(16),text=str(day.day),fill=MUTED,font=('Segoe UI',8))
-            lines = [f'{WEEKDAYS[day.weekday()]}, {day:%d.%m.%Y}',f'Всего: {format_time(report.daily_totals[day])}']
-            lines += [f"{c['title']}: {format_time(report.series[day][c['id']])}" for c in report.categories if report.series[day][c['id']]>0]
-            if report.daily_totals[day]==0:
+            title = chart_period_label(day, span[-1]) if all_time else f'{WEEKDAYS[day.weekday()]}, {day:%d.%m.%Y}'
+            lines = [title, f'Всего: {format_time(total)}']
+            lines += [f"{c['title']}: {format_time(values[c['id']])}" for c in report.categories if values[c['id']]>0]
+            if not total:
                 lines.append('Занятий не записано')
             if is_off:
                 lines=[f'{WEEKDAYS[day.weekday()]}, {day:%d.%m.%Y}',
@@ -529,7 +557,7 @@ class StatsWindow:
             if x1<=event.x<=x2 and y1<=event.y<=y2:
                 self.anchor = day
                 self.follow_current = day==now_moscow().date()
-                self.set_mode('day')
+                self.set_mode('month' if self.mode=='all' else 'day')
                 return
 
     def return_to_timer(self):

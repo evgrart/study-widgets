@@ -5,6 +5,7 @@ import tempfile,unittest
 from study_core import Store,Timer,MOSCOW,COLORS
 from sleep_days import SleepStore,times_for_day
 from sleep_stats_core import sleep_report
+from stats_core import build_report
 
 def at(day,hour=0):return datetime(2026,11,day,hour,tzinfo=MOSCOW)
 
@@ -79,5 +80,43 @@ class SleeplessTests(unittest.TestCase):
     def test_missing_entries_are_not_guessed_as_sleepless(self):
         self.assertEqual(sleep_report(self.sleep,date(2026,11,1),date(2026,11,8),self.amounts)['sleepless_nights'],0)
         with self.assertRaises(ValueError):self.sleep.set_sleepless(date(2026,11,10),True)
+
+    def test_calendar_reports_share_study_time_across_months_and_undo(self):
+        november=date(2026,11,30);december=date(2026,12,1)
+        self.now=datetime(2026,12,1,23,tzinfo=MOSCOW)
+        self.sleep.save(wake=datetime(2026,11,30,8,tzinfo=MOSCOW))
+        amounts={(self.cid,str(november)):3600,(self.cid,str(december)):7201}
+        self.sleep.set_sleepless(november,True)
+        groups=self.store.groups
+        categories=self.store.categories()
+        self.assertEqual(self.sleep.completed_sleepless_groups(),set())
+        before=groups.totals(amounts,split_groups=self.sleep.completed_sleepless_groups())
+        self.assertEqual(build_report(before,categories,'month',november).total,10801)
+        self.assertEqual(build_report(before,categories,'month',december).total,0)
+        self.assertEqual(sleep_report(self.sleep,december,december,amounts)['activity']['study_seconds'],0)
+        self.sleep.mark_bed(december)
+        closed=self.sleep.completed_sleepless_groups()
+        self.assertEqual(closed,{str(november)})
+        split=groups.totals(amounts,split_groups=closed)
+        for day in (november,december):
+            self.assertEqual(build_report(split,categories,'day',day).total,5400.5)
+        for start,end in ((date(2026,11,1),november),(december,date(2026,12,31))):
+            self.assertEqual(build_report(split,categories,'month',start).total,5400.5)
+            self.assertEqual(sleep_report(self.sleep,start,end,amounts)['activity']['study_seconds'],5400.5)
+        self.assertEqual(build_report(split,categories,'all',self.now.date()).total,10801)
+        self.assertEqual(sleep_report(self.sleep,None,None,amounts)['activity']['study_seconds'],10801)
+        self.store.set_day_off(december,True)
+        off=groups.calendar_days_off(self.store.days_off(),closed)
+        self.assertEqual(build_report(split,categories,'all',self.now.date(),off).excluded_total,10801)
+        self.assertEqual(self.sleep.activity_report(november,december,amounts,off,split_groups=closed)['study_seconds'],0)
+        self.sleep.set_sleepless(november,False)
+        self.assertEqual(groups.totals(amounts,split_groups=self.sleep.completed_sleepless_groups()),amounts)
+
+    def test_consecutive_sleepless_nights_share_each_category_over_three_days(self):
+        self.mark()
+        self.sleep.set_sleepless(date(2026,11,8),True)
+        self.sleep.mark_bed(date(2026,11,9))
+        shares=self.store.groups.totals(self.amounts,split_groups=self.sleep.completed_sleepless_groups())
+        self.assertEqual(shares,{(self.cid,f'2026-11-0{d}'):3600 for d in (7,8,9)})
 
 if __name__=='__main__':unittest.main()

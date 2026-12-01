@@ -6,7 +6,7 @@ import tkinter as tk
 import webbrowser
 from sleep_days import SleepStore
 from sleep_stats_core import sleep_report
-from stats_core import period_bounds,period_label,move_period,short_time
+from stats_core import chart_period_label, chart_spans, period_bounds, period_label, move_period, short_time, PERIOD_MODES
 from study_core import now_moscow
 
 BG,PANEL,TEXT,MUTED,ACCENT='#16191F','#20252E','#F2F3F5','#9DA5B3','#AFC3F2'
@@ -23,7 +23,7 @@ class SleepStatsPane(tk.Frame):
         self.data=SleepStore(self.app.store.db)
         self.anchor=self.app.day
         self.mode=self.app.store.setting('sleep_stats_mode','week')
-        if self.mode not in ('day','week','month'):self.mode='week'
+        if self.mode not in dict(PERIOD_MODES):self.mode='week'
         self.signature=None;self.entry_signature=None;self.chart_signature=None;self.report=None;self.hits=[]
         self.remainder=0.;self.native=None;self.dialog=None;self.entry_buttons={}
         self.canvas=tk.Canvas(self,bg=BG,bd=0,highlightthickness=0,yscrollincrement=1)
@@ -34,16 +34,20 @@ class SleepStatsPane(tk.Frame):
         self.inner.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all')))
         toolbar=tk.Frame(self.inner,bg=BG);toolbar.pack(fill='x',pady=(0,self.p(10)))
         self.mode_buttons={}
-        for mode,title in [('day','День'),('week','Неделя'),('month','Месяц')]:
+        for mode,title in PERIOD_MODES:
             b=self.app.button(toolbar,title,lambda m=mode:self.set_mode(m),small=True)
             b.pack(side='left',padx=(0,self.p(4)));self.mode_buttons[mode]=b
         self.app.button(toolbar,'Как читать',self.method,small=True).pack(side='right')
         self.app.button(toolbar,'К отметкам',lambda:self.open_log(self.anchor),small=True).pack(side='right',padx=self.p(6))
         nav=tk.Frame(self.inner,bg=BG);nav.pack(fill='x',pady=(0,self.p(14)))
-        self.app.button(nav,'‹',lambda:self.navigate(-1),small=True).pack(side='left')
+        previous_button=self.app.button(nav,'‹',lambda:self.navigate(-1),small=True)
+        previous_button.pack(side='left')
         self.period=self.label(nav,'',12,bold=True);self.period.pack(side='left',expand=True)
-        self.app.button(nav,'›',lambda:self.navigate(1),small=True).pack(side='left')
-        self.app.button(nav,'Сегодня',self.today,small=True).pack(side='right',padx=(self.p(8),0))
+        next_button=self.app.button(nav,'›',lambda:self.navigate(1),small=True)
+        next_button.pack(side='left')
+        today_button=self.app.button(nav,'Сегодня',self.today,small=True)
+        today_button.pack(side='right',padx=(self.p(8),0))
+        self.date_buttons=(previous_button,next_button,today_button)
         cards=tk.Frame(self.inner,bg=BG);cards.pack(fill='x')
         self.cards={}
         for i,(key,title) in enumerate([('duration','Сон за день ≈'),('bed','Ложусь'),('wake','Просыпаюсь'),('spread','Разброс пробуждения')]):
@@ -60,11 +64,13 @@ class SleepStatsPane(tk.Frame):
         self.nap_total=self.label(self.inner,'',10,color='#97CFA8')
         self.nap_total.pack(anchor='w',pady=(0,self.p(9)))
         chart_box=tk.Frame(self.inner,bg=PANEL);chart_box.pack(fill='x')
-        self.label(chart_box,'Длительность по дню пробуждения',12,bold=True).pack(anchor='w',padx=self.p(14),pady=(self.p(12),0))
+        self.chart_title=self.label(chart_box,'Длительность по дню пробуждения',12,bold=True)
+        self.chart_title.pack(anchor='w',padx=self.p(14),pady=(self.p(12),0))
         self.chart=tk.Canvas(chart_box,bg=PANEL,bd=0,highlightthickness=0,height=self.p(200))
         self.chart.pack(fill='x',padx=self.p(8),pady=self.p(8))
         self.chart.bind('<Configure>',lambda e:self.draw_chart())
         self.chart.bind('<Motion>',self.hover);self.chart.bind('<Leave>',lambda e:self.owner.tooltip.hide())
+        self.chart.bind('<Button-1>',self.open_chart_month)
         self.detail=tk.Frame(self.inner,bg=PANEL,padx=self.p(14),pady=self.p(11))
         self.detail.pack(fill='x',pady=self.p(12))
         self.overview=self.label(self.detail,'',10);self.overview.pack(anchor='w')
@@ -95,6 +101,7 @@ class SleepStatsPane(tk.Frame):
         self.canvas.yview_moveto(0);self.refresh(force=True)
 
     def navigate(self,direction):
+        if self.mode=='all':return
         self.anchor=move_period(self.mode,self.anchor,direction);self.refresh(force=True)
 
     def today(self):self.anchor=now_moscow().date();self.refresh(force=True)
@@ -107,11 +114,14 @@ class SleepStatsPane(tk.Frame):
                    tuple(sorted(self.data.groups.nights())),tuple(tuple(r.values()) for r in self.data.nap_records()))
         if not force and signature==self.signature:return
         self.signature=signature
-        start,end=period_bounds(self.mode,self.anchor)
+        start,end=(None,None) if self.mode=='all' else period_bounds(self.mode,self.anchor)
         self.report=sleep_report(self.data,start,end,self.app.timer.totals,self.app.store.days_off())
         r=self.report
         self.period.configure(text=period_label(self.mode,self.anchor))
         for mode,b in self.mode_buttons.items():b.configure(bg=ACCENT if mode==self.mode else PANEL,fg=BG if mode==self.mode else TEXT)
+        for button in self.date_buttons:
+            button.configure(state='disabled' if self.mode=='all' else 'normal')
+        self.chart_title.configure(text='Средняя длительность сна по месяцам' if self.mode=='all' else 'Длительность по дню пробуждения')
         self.cards['duration'].configure(text=short_time(r['mean_seconds']) if r['mean_seconds'] is not None else '—')
         self.cards['bed'].configure(text=r['bed']['mean'] or '—')
         self.cards['wake'].configure(text=r['wake']['mean'] or '—')
@@ -121,19 +131,21 @@ class SleepStatsPane(tk.Frame):
         self.nap_total.configure(text=f'Дневной сон: {short_time(r["nap_seconds"])} · эпизодов: {len(r["naps"])}')
         quality=f'{r["quality"]:.1f}/5 · оценок: {r["quality_n"]}' if r['quality'] is not None else 'нет оценок'
         median=short_time(r['median_seconds']) if r['median_seconds'] is not None else '—'
-        self.overview.configure(text=f'Медиана: {median}   ·   Качество: {quality}')
+        total=f'Всего сна ≈ {short_time(r["total_seconds"])}   ·   ' if self.mode=='all' else ''
+        self.overview.configure(text=f'{total}Медиана: {median}   ·   Качество: {quality}')
         a=r['activity'];ratio=a['ratio']
         self.activity.configure(text=(f'Учёба / бодрствование: {ratio:.1%} · {short_time(a["study_seconds"])} / {short_time(a["awake_seconds"])}' if ratio is not None else 'Учёба / бодрствование: —')+(f' · выходных исключено: {len(r["off_days"])}' if r['off_days'] else ''))
         self.note.configure(text=f'Засыпание уточнено: {r["latency_n"]}/{len(r["episodes"])} · пробуждения: {r["awake_n"]}/{len(r["episodes"])}'+(' · проверь короткие или противоречивые записи' if r['review_n'] else ''))
         self.detail_button.configure(state='normal' if r['episodes'] else 'disabled')
-        if self.mode=='day':self.entries.pack_forget()
+        show_entries=self.mode in ('week','month')
+        if not show_entries:self.entries.pack_forget()
         elif not self.entries.winfo_manager():self.entries.pack(fill='x')
         entry_signature=(self.mode,self.anchor,tuple(tuple(r.values()) for r in rows),signature[3],self.data.latency_minutes,signature[-2:])
         if force or entry_signature!=self.entry_signature:
             self.entry_signature=entry_signature
             for child in self.entries.winfo_children():child.destroy()
             self.entry_buttons={}
-            for e in reversed(r['episodes']):
+            for e in reversed(r['episodes'] if show_entries else []):
                 row=tk.Frame(self.entries,bg=PANEL,padx=self.p(12),pady=self.p(9));row.pack(fill='x',pady=(0,self.p(6)))
                 self.app.button(row,'Отметки',lambda episode=e:self.open_log(date.fromisoformat(episode['day']),episode['wake_id']),small=True).pack(side='right',padx=(self.p(6),0))
                 b=self.app.button(row,'Уточнить',lambda episode=e:self.edit_episode(episode),small=True)
@@ -151,36 +163,59 @@ class SleepStatsPane(tk.Frame):
         width,height=c.winfo_width(),c.winfo_height()
         if width<20 or height<20:return
         r=self.report;left,right,top,bottom=self.p(40),width-self.p(8),self.p(15),height-self.p(27)
-        maximum=max([10]+[(v or 0)/3600 for v in r['totals'].values()]);maximum=math.ceil(maximum/2)*2
+        all_time=self.mode=='all'
+        spans=chart_spans(r['days'],self.mode)
+        recorded=[[day for day in span if r['totals'][day] is not None] for span in spans]
+        averages=[sum(r['totals'][day] for day in days)/len(days) if days else None for days in recorded]
+        maximum=max([10]+[(v or 0)/3600 for v in averages]);maximum=math.ceil(maximum/2)*2
         for h in range(0,maximum+1,2):
             y=bottom-(bottom-top)*h/maximum
             c.create_line(left,y,right,y,fill='#353C47')
             c.create_text(left-self.p(5),y,text=f'{h} ч',fill=MUTED,anchor='e',font=('Segoe UI',8))
-        step=(right-left)/len(r['days'])
-        for i,day in enumerate(r['days']):
-            x=left+step*i;value=r['totals'][day];x1,x2=x+step*.17,x+step*.83
+        step=(right-left)/len(spans)
+        for i,span in enumerate(spans):
+            day=span[0]
+            days=recorded[i]
+            nap_time=sum(r['nap_totals'][d] for d in days)/len(days) if days else 0
+            x=left+step*i;value=averages[i];x1,x2=x+step*.17,x+step*.83
             if value is None:
-                c.create_text(x+step/2,bottom-self.p(9),text='—',fill=MUTED,font=('Segoe UI',9))
+                if not all_time:
+                    c.create_text(x+step/2,bottom-self.p(9),text='—',fill=MUTED,font=('Segoe UI',9))
             else:
                 y=bottom-(bottom-top)*(value/3600)/maximum
                 c.create_rectangle(x1,y,x2,max(y+1,bottom),fill=ACCENT,outline='',tags='sleep-bar')
-                if r['nap_totals'][day]>0:
-                    boundary=bottom-(bottom-top)*((value-r['nap_totals'][day])/3600)/maximum
+                if nap_time>0:
+                    boundary=bottom-(bottom-top)*((value-nap_time)/3600)/maximum
                     c.create_rectangle(x1,y,x2,max(y+1,boundary),fill='#97CFA8',outline='',tags='sleep-nap')
-            if len(r['days'])<=7 or i%3==0:
+            if all_time:
+                if i % ((len(spans)+7)//8)==0:
+                    c.create_text(x+step/2,bottom+self.p(12),text=f'{day:%m.%y}',fill=MUTED,font=('Segoe UI',8))
+            elif len(r['days'])<=7 or i%3==0:
                 c.create_text(x+step/2,bottom+self.p(12),text=f'{day:%d.%m}',fill=MUTED,font=('Segoe UI',8))
-            if day.isoformat() in r['sleepless_days']:
+            if any(d.isoformat() in r['sleepless_days'] for d in span):
                 c.create_text(x+step/2,top,text='●',fill='#EEA6AD',font=('Segoe UI',10),tags='sleepless-night')
+            if all_time:
+                detail='Нет завершённых записей' if value is None else f'В среднем ≈ {short_time(value)} · дней с записями: {len(days)}'
+                self.hits.append((x,top,x+step,bottom,f'{chart_period_label(day,span[-1])}\n{detail}',day))
+                continue
             group=r['daily'][day]
             tip=f'{day:%d.%m.%Y}\n'+('Нет завершённых записей' if value is None else f'Сон ≈ {short_time(value)} · периодов: {len(group)+len(r["nap_daily"][day])}')
             if r['nap_totals'][day]:tip+=f'\nДневной сон: {short_time(r["nap_totals"][day])}'
             if any(e['awake_minutes'] is None for e in group):tip+='\nНочное бодрствование не уточнено'
-            self.hits.append((x,top,x+step,bottom,tip))
+            self.hits.append((x,top,x+step,bottom,tip,day))
 
     def hover(self,event):
         hit=next((h for h in self.hits if h[0]<=event.x<h[2] and h[1]<=event.y<=h[3]),None)
         if hit:self.owner.tooltip.show(hit[4],event.x_root,event.y_root)
         else:self.owner.tooltip.hide()
+
+    def open_chart_month(self,event):
+        if self.mode!='all':return
+        hit=next((h for h in self.hits if h[0]<=event.x<h[2] and h[1]<=event.y<=h[3]),None)
+        if hit:
+            self.owner.tooltip.hide()
+            self.anchor=hit[5]
+            self.set_mode('month')
 
     def open_log(self,day,record_id=None):
         self.owner.hidden_by_owner=False;self.owner.window.withdraw()

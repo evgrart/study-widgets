@@ -7,6 +7,7 @@ from datetime import date, timedelta
 MONTHS = ('январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
           'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь')
 WEEKDAYS = ('Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс')
+PERIOD_MODES = (('day', 'День'), ('week', 'Неделя'), ('month', 'Месяц'), ('all', 'Всё время'))
 
 
 def period_bounds(mode, anchor):
@@ -34,6 +35,8 @@ def move_period(mode, anchor, delta):
 
 
 def period_label(mode, anchor):
+    if mode == 'all':
+        return 'Всё время'
     start, end = period_bounds(mode, anchor)
     if mode == 'day':
         return f'{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}'
@@ -42,6 +45,24 @@ def period_label(mode, anchor):
     if start.year != end.year:
         return f'{start:%d.%m.%Y} — {end:%d.%m.%Y}'
     return f'{start:%d.%m} — {end:%d.%m.%Y}'
+
+
+def chart_spans(days, mode):
+    if mode != 'all':
+        return [(day,) for day in days]
+    month_count = (days[-1].year - days[0].year) * 12 + days[-1].month - days[0].month + 1
+    months_per_span = max(1, (month_count + 35) // 36)
+    buckets = {}
+    for day in days:
+        month = (day.year - days[0].year) * 12 + day.month - days[0].month
+        buckets.setdefault(month // months_per_span, []).append(day)
+    return list(buckets.values())
+
+
+def chart_period_label(first, last):
+    if first.replace(day=1) == last.replace(day=1):
+        return f'{first:%m.%Y}'
+    return f'{first:%m.%Y} — {last:%m.%Y}'
 
 
 def short_time(seconds):
@@ -75,18 +96,22 @@ class Report:
 
 
 def build_report(totals, categories, mode, anchor, days_off=()):
-    start, end = period_bounds(mode, anchor)
-    days = tuple(start + timedelta(days=i) for i in range((end-start).days+1))
     category_ids = {c['id'] for c in categories}
+    entries = [(cid, date.fromisoformat(raw_day), seconds)
+               for (cid, raw_day), seconds in totals.items()
+               if cid in category_ids and math.isfinite(seconds) and seconds > 0]
+    first = min((day for _, day, _ in entries), default=None)
+    if mode == 'all':
+        start = min(first or anchor, anchor)
+        end = max((day for _, day, _ in entries), default=anchor)
+        end = max(anchor, end)
+    else:
+        start, end = period_bounds(mode, anchor)
+    days = tuple(start + timedelta(days=i) for i in range((end-start).days+1))
     series = {day: {cid: 0.0 for cid in category_ids} for day in days}
-    first = None
     excluded = {date.fromisoformat(str(d)) for d in days_off}
     excluded_total = 0.0
-    for (cid, raw_day), seconds in totals.items():
-        if cid not in category_ids or not math.isfinite(seconds) or seconds <= 0:
-            continue
-        day = date.fromisoformat(raw_day)
-        first = day if first is None else min(first, day)
+    for cid, day, seconds in entries:
         if start <= day <= end:
             if day in excluded:
                 excluded_total += seconds

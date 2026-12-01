@@ -29,8 +29,39 @@ class DayGroups:
             if enabled:self.db.execute('INSERT OR IGNORE INTO sleepless_nights(day) VALUES(?)',(day,))
             else:self.db.execute('DELETE FROM sleepless_nights WHERE day=?',(day,))
 
-    def totals(self,values):
-        result={}
-        for (cid,day),seconds in values.items():
-            key=(cid,str(self.start(day)));result[key]=result.get(key,0)+seconds
+    def calendar_groups(self):
+        """Map every linked date to the calendar dates sharing its wake period."""
+        nights = {date.fromisoformat(day) for day in self.nights()}
+        groups = {}
+        for first in sorted(nights):
+            if first.isoformat() in groups:
+                continue
+            days = [first]
+            while days[-1] in nights and days[-1] < date.max:
+                days.append(days[-1] + timedelta(days=1))
+            members = tuple(day.isoformat() for day in days)
+            groups.update(dict.fromkeys(members, members))
+        return groups
+
+    def totals(self, values, *, split_groups=()):
+        groups = self.calendar_groups()
+        totals = {}
+        for (cid, day), seconds in values.items():
+            day = date.fromisoformat(str(day)).isoformat()
+            key = (cid, groups.get(day, (day,))[0])
+            totals[key] = totals.get(key, 0) + seconds
+        if not split_groups:
+            return totals
+        result = {}
+        for (cid, day), seconds in totals.items():
+            members = groups.get(day, (day,)) if day in split_groups else (day,)
+            for member in members:
+                result[cid, member] = seconds / len(members)
         return result
+
+    def calendar_days_off(self, days_off, split_groups):
+        if not split_groups:
+            return set(map(str, days_off))
+        groups = self.calendar_groups()
+        return {member for day in map(str, days_off)
+                for member in (groups.get(day, (day,)) if day in split_groups else (day,))}

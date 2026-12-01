@@ -1,4 +1,5 @@
 """Wake-to-bed days; sleep is the gap from bedtime to the next wake."""
+from bisect import bisect_right
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from contextlib import closing
@@ -132,10 +133,14 @@ class SleepStore:
 
     def logical_records(self):
         grouped={};result=[]
-        for row in self.records():grouped.setdefault(str(self.groups.start(row['day'])),[]).append(row)
-        for night in self.groups.nights():grouped.setdefault(str(self.groups.start(night)),[])
+        groups=self.groups.calendar_groups()
+        for row in self.records():
+            day=row['day']
+            grouped.setdefault(groups.get(day,(day,))[0],[]).append(row)
+        for members in groups.values():
+            grouped.setdefault(members[0],[])
         for day,rows in grouped.items():
-            end=str(self.groups.end(day))
+            end=groups.get(day,(day,))[-1]
             if day==end:result.extend(rows);continue
             wakes=[r for r in rows if r['wake_at']]
             first=min(wakes,key=lambda r:r['wake_at']) if wakes else None
@@ -153,6 +158,13 @@ class SleepStore:
         day=date.fromisoformat(str(day))
         if enabled and day>=self.wall().astimezone(MOSCOW).date():raise ValueError('Выбери прошедший день: отметка объединит его со следующим.')
         self.groups.set(day,enabled);self.revision+=1
+
+    def completed_sleepless_groups(self, records=None):
+        now = self.wall().astimezone(MOSCOW)
+        if records is None:
+            records = self.logical_records()
+        return {row['day'] for row in records
+                if 'end_day' in row and row['bed_at'] and stamp(row['bed_at']) <= now}
 
     def save_selected(self,bed,wake,row,day):
         start=self.groups.start(day);end=self.groups.end(day)
@@ -298,28 +310,39 @@ class SleepStore:
                     average_bed=clock_average(r['bed_at'] for r in rows if r['bed_at'] and stamp(r['bed_at'])<=self.wall()),
                     average_wake=clock_average(r['wake_at'] for r in rows if r['wake_at'] and stamp(r['wake_at'])<=self.wall()))
 
-    def activity_report(self,start,end,study_totals,days_off=()):
-        if start==end:start=end=self.groups.start(start)
-        study_totals=self.groups.totals(study_totals)
+    def activity_report(self,start,end,study_totals,days_off=(),*,split_groups=None):
+        if split_groups is None and start==end:start=end=self.groups.start(start)
+        split_groups=split_groups or ()
+        study_by_date={}
+        for (_, day), seconds in self.groups.totals(study_totals,split_groups=split_groups).items():
+            study_by_date[day]=study_by_date.get(day,0)+seconds
+        groups=self.groups.calendar_groups() if split_groups else {}
+        start_key,end_key=start.isoformat(),end.isoformat()
         now=self.wall().astimezone(MOSCOW);daily={}
         naps=self.naps()
         latency=timedelta(minutes=self.latency_minutes)
         latencies={e['bed_id']:timedelta(minutes=e['latency_minutes']) for e in self.episodes()}
         rows=[r for r in self.logical_records() if r['wake_at']]
         wakes=sorted(stamp(r['wake_at']) for r in rows)
-        excluded={str(d) for d in days_off}
+        excluded=self.groups.calendar_days_off(days_off,split_groups)
         for row in rows:
             wake=stamp(row['wake_at'])
-            if not start<=night_day(row)<=end or wake>now or row['day'] in excluded:continue
+            day=row['day']
+            members=groups.get(day,(day,)) if day in split_groups else (day,)
+            included=[day for day in members if start_key<=day<=end_key and day not in excluded]
+            if wake>now or not included:continue
             end_points=[now]
             if row['bed_at']:end_points.append(stamp(row['bed_at'])+latencies.get(row['id'],latency))
-            end_points.extend(w for w in wakes if w>wake)
+            next_wake=bisect_right(wakes,wake)
+            if next_wake<len(wakes):end_points.append(wakes[next_wake])
             boundary=min(end_points)
             seconds=max(0,(boundary-wake).total_seconds())
             seconds-=sum(max(0,(min(nap['end'],boundary)-max(nap['start'],wake)).total_seconds()) for nap in naps)
             seconds=max(0,seconds)
-            daily[row['day']]=daily.get(row['day'],0)+seconds
-        study_by_day={d:sum(s for (_,day),s in study_totals.items() if day==d) for d in daily}
+            share=seconds/len(members)
+            for day in included:
+                daily[day]=daily.get(day,0)+share
+        study_by_day={day:study_by_date.get(day,0) for day in daily}
         awake=sum(daily.values());study=sum(study_by_day.values())
         return dict(awake_seconds=awake,study_seconds=study,ratio=study/awake if awake>0 else None,
                     daily={d:dict(awake_seconds=s,study_seconds=study_by_day[d],ratio=study_by_day[d]/s if s>0 else None) for d,s in daily.items()})
